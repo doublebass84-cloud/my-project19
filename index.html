@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Advanced Vision Assistant</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+    <style>
+        body { margin: 0; text-align: center; background: #0f172a; color: white; font-family: sans-serif; overflow: hidden; }
+        #webcam-container { width: 100%; height: 65vh; background: #000; display: flex; justify-content: center; align-items: center; }
+        canvas { width: 100% !important; height: auto !important; max-height: 100%; object-fit: cover; }
+        #info { height: 35vh; display: flex; align-items: center; justify-content: center; font-size: 1.5rem; font-weight: bold; background: #1e293b; border-top: 5px solid #10b981; padding: 20px; word-break: keep-all; cursor: pointer; }
+        .danger { border-top-color: #ef4444 !important; color: #ef4444; }
+        #overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); z-index: 100; display: flex; align-items: center; justify-content: center; }
+        button { padding: 30px 60px; font-size: 2rem; font-weight: bold; border: none; border-radius: 50px; background: #10b981; color: white; cursor: pointer; }
+    </style>
+</head>
+<body>
+    <div id="overlay">
+        <button onclick="startApp()">안내 시작 (터치)</button>
+    </div>
+    <div id="webcam-container"></div>
+    <div id="info">시스템 대기 중</div>
+
+    <script>
+        const URL = "https://teachablemachine.withgoogle.com/models/evw4CriFx/";
+        let model, webcam, maxPredictions;
+        let lastMsg = "";
+        let lastSpeakTime = 0;
+
+        async function startApp() {
+            // 오버레이 제거
+            document.getElementById('overlay').style.display = 'none';
+            document.getElementById("info").innerText = "시스템 초기화 중...";
+
+            // 브라우저 음성 엔진 깨우기 (더미 음성 재생)
+            speak(" "); 
+            
+            await init();
+        }
+
+        async function init() {
+            try {
+                webcam = new tmImage.Webcam(window.innerWidth, window.innerHeight * 0.65, false); 
+                await webcam.setup({ facingMode: "environment" }); 
+                await webcam.play();
+                document.getElementById("webcam-container").appendChild(webcam.canvas);
+
+                model = await tmImage.load(URL + "model.json", URL + "metadata.json");
+                maxPredictions = model.getTotalClasses();
+                
+                document.getElementById("info").innerText = "분석 시작";
+                speak("시스템이 활성화되었습니다.");
+
+                window.requestAnimationFrame(loop);
+            } catch (e) {
+                document.getElementById("info").innerText = "에러: " + e.message;
+            }
+        }
+
+        async function loop() {
+            webcam.update(); 
+            await predict();
+            window.requestAnimationFrame(loop);
+        }
+
+        async function predict() {
+            if (!model) return;
+            const prediction = await model.predict(webcam.canvas);
+            let topResult = { className: "", probability: 0 };
+            
+            for (let i = 0; i < maxPredictions; i++) {
+                if (prediction[i].probability > topResult.probability) {
+                    topResult = prediction[i];
+                }
+            }
+
+            if (topResult.probability > 0.95) {
+                processState(topResult.className);
+            }
+        }
+
+        function processState(className) {
+            let currentMsg = "분석 중...";
+            const infoDiv = document.getElementById("info");
+
+            if (className === "crosswalk") {
+                currentMsg = "전방에 횡단보도가 있습니다.";
+                infoDiv.classList.remove("danger");
+            } else if (className === "blinker greenlight") {
+                currentMsg = "초록불입니다. 건너가세요.";
+                infoDiv.classList.remove("danger");
+            } else if (className === "blinker redlight") {
+                currentMsg = "빨간불입니다. 정지하세요.";
+                infoDiv.classList.add("danger");
+                if (navigator.vibrate) navigator.vibrate(200);
+            } else if (className === "surround crosswalk") {
+                currentMsg = "안전한 보도입니다.";
+                infoDiv.classList.remove("danger");
+            }
+
+            const now = Date.now();
+            if (currentMsg !== lastMsg || now - lastSpeakTime > 4000) {
+                infoDiv.innerText = currentMsg;
+                speak(currentMsg);
+                lastMsg = currentMsg;
+                lastSpeakTime = now;
+            }
+        }
+
+        function speak(text) {
+            if (window.speechSynthesis) {
+                // 기존 대기열 삭제
+                window.speechSynthesis.cancel();
+                
+                const utterance = new SpeechSynthesisUtterance(text);
+                utterance.lang = 'ko-KR';
+                
+                // 모바일에서 음성이 씹히는 현상 방지용 설정
+                utterance.onend = function (event) {
+                    console.log('Speech finished');
+                };
+                
+                window.speechSynthesis.speak(utterance);
+            }
+        }
+    </script>
+</body>
+</html>
